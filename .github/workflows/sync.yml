@@ -1,0 +1,52 @@
+name: Sync timetable
+
+on:
+  schedule:
+    - cron: "23 0-16/2 * * *"  # UTC -> roughly every 2h from 05:53 to 21:53 IST
+    - cron: "41 3 * * 1"       # weekly keepalive check (see the keepalive job)
+  workflow_dispatch:            # "Run workflow" button for a manual sync
+
+concurrency: sync
+
+jobs:
+  sync:
+    if: github.event.schedule != '41 3 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python sync.py
+        env:
+          UPES_TOKEN: ${{ secrets.UPES_TOKEN }}
+          UPES_STUDENT_ID: ${{ secrets.UPES_STUDENT_ID }}
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+          GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  # GitHub pauses scheduled workflows in a public repo after 60 days without a commit.
+  # Once a week: if the bot is set up and the last commit is over 30 days old, add an empty one.
+  keepalive:
+    if: github.event.schedule == '41 3 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          SET_UP: ${{ secrets.UPES_TOKEN != '' }}
+        run: |
+          if [ "$SET_UP" != true ] || [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -lt 2592000 ]; then
+            echo "No keepalive needed."; exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --allow-empty -m "Keep the scheduled sync running"
+          git push
